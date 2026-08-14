@@ -59,6 +59,8 @@ class MainActivity : AppCompatActivity() {
   private var featS0: EValue? = null
   private var featS1: EValue? = null
   private var family = "MobileSAM"
+  /** Shown on screen so a recording carries its own evidence of which model ran. */
+  private var modelName = "?"
   @Volatile private var busy = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +80,7 @@ class MainActivity : AppCompatActivity() {
   private fun load() {
     val dir = getExternalFilesDir(null) ?: error("no external files dir")
     val encoderFile = File(dir, "sam_encoder.pte")
+    modelName = File(dir, "model_name.txt").let { if (it.exists()) it.readText().trim() else "SAM" }
     val decoderFile = File(dir, "sam_decoder.pte")
     photo = loadAsset("street.jpg")
     runOnUiThread { view.setImageBitmap(photo) }
@@ -140,7 +143,7 @@ class MainActivity : AppCompatActivity() {
           ms
         }
     decoder = Module.load(decoderFile.absolutePath)
-    setStatus("tap the photo · $family · encoded in %.0f ms · ${Build.MODEL}".format(encodeMs))
+    setStatus("$modelName · $family · encoder %.0f ms · tap the photo".format(encodeMs))
   }
 
   /** One foreground point. SAM also takes background points and boxes; this keeps to a tap. */
@@ -189,7 +192,7 @@ class MainActivity : AppCompatActivity() {
             val covered = mask.values.count { it > 0.5f } * 100f / mask.values.size
             runOnUiThread { view.setImageBitmap(tintWithMask(photo, mask)) }
             setStatus(
-                "mask %d of 3 · iou %.2f · decoder %.0f ms · %.0f%% of the frame"
+                "$modelName · mask %d of 3 · iou %.2f · decoder %.0f ms · %.0f%% of the frame"
                     .format(best + 1, iou[best], ms, covered))
             Log.i(TAG, "tap ($sourceX, $sourceY) -> model ($mx, $my), iou ${iou[best]}, ${ms}ms")
           }
@@ -206,8 +209,12 @@ class MainActivity : AppCompatActivity() {
         LinearLayout(this).apply {
           orientation = LinearLayout.VERTICAL
           setBackgroundColor(BACKGROUND)
-          setPadding(dp(14), dp(14), dp(14), dp(14))
+          // Leave room for the system status bar, which this window draws under.
+          setPadding(dp(14), dp(44), dp(14), dp(14))
         }
+    // The action bar lands below this layout rather than above it, which pushed the status line
+    // -- the part carrying the measurements -- under the system status bar. Own the whole header.
+    supportActionBar?.hide()
     root.addView(
         TextView(this).apply {
           text = "Tap to segment"
@@ -217,16 +224,17 @@ class MainActivity : AppCompatActivity() {
         })
     root.addView(
         TextView(this).apply {
-          text = "MobileSAM on device · encoder once, decoder per tap"
+          text = "MobileSAM / SAM 2.1 / EdgeTAM · encoder once, decoder per tap"
           setTextColor(MUTED)
-          textSize = 12f
-          setPadding(0, dp(2), 0, dp(2))
+          textSize = 13f
+          setPadding(0, dp(2), 0, dp(4))
         })
     status =
         TextView(this).apply {
           text = "starting…"
           setTextColor(ACCENT)
-          textSize = 12f
+          textSize = 15f
+          setTypeface(typeface, Typeface.BOLD)
           setPadding(0, 0, 0, dp(10))
         }
     root.addView(status)
