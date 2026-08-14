@@ -1,19 +1,32 @@
 # etsam-demo
 
-Tap a point on the photo, get a mask. MobileSAM running on the phone through ExecuTorch.
+Tap a point on the photo, get a mask. MobileSAM, SAM 2.1 or EdgeTAM running on the phone through
+ExecuTorch — the same app runs all three by swapping the two `.pte` files.
 
 The encoder runs once for the image; every tap after that runs only the decoder. That split is what
-makes it interactive — on a Pixel 8a the encoder is 1.2 s and a tap is about 110 ms.
+makes it interactive.
 
 ## Measured on a Pixel 8a
 
-| | |
-| --- | --- |
-| encoder (once, fp32) | 1205 ms |
-| decoder (per tap, fp16) | 98–133 ms |
+| Model | encoder (once) | decoder (per tap) |
+| --- | --- | --- |
+| MobileSAM | 1186 ms | 146 ms |
+| SAM 2.1 hiera-tiny | 9809 ms | 158 ms |
+| **EdgeTAM** | **516 ms** | 217 ms |
 
-Six taps across the frame, from a bollard to a whole building: predicted IoU 0.83–1.00, masks
-covering 0% to 29% of the frame.
+EdgeTAM encodes 19x faster than SAM 2.1 on the same phone, same photo, same tap — and the app does
+not change between them. Six taps with MobileSAM, from a bollard to a whole building: predicted IoU
+0.83–1.00, masks covering 0% to 29% of the frame.
+
+## Two decoder contracts, detected at load
+
+MobileSAM's encoder emits one tensor; SAM 2.1 and EdgeTAM emit three, and their decoders take those
+two extra feature maps. Reading the encoder's output count is enough to tell them apart, so the app
+picks the right call shape on its own.
+
+They also differ in a way nothing warns you about: **MobileSAM takes float point labels, SAM 2.1 and
+EdgeTAM take int64**. Passing the wrong dtype aborts the process with `Abort message: 'ptr'` rather
+than returning an error, so it reads as a crash in the model instead of a mismatched input.
 
 ## Coordinates are the whole problem
 

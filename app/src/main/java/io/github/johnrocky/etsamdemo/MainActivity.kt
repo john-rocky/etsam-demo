@@ -55,6 +55,10 @@ class MainActivity : AppCompatActivity() {
 
   private var decoder: Module? = null
   private var embedding: EValue? = null
+  /** SAM 2 and EdgeTAM also feed two high-resolution feature maps into the decoder. */
+  private var featS0: EValue? = null
+  private var featS1: EValue? = null
+  private var family = "MobileSAM"
   @Volatile private var busy = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -119,13 +123,24 @@ class MainActivity : AppCompatActivity() {
           // An output tensor's storage belongs to the Module that produced it. Holding the
           // EValue and destroying the encoder leaves it pointing at freed memory, and the next
           // decoder call segfaults with no Java exception to catch. Copy first.
-          val embed = outputs[0].toTensor()
-          embedding = EValue.from(Tensor.fromBlob(embed.dataAsFloatArray, embed.shape()))
+          fun keep(index: Int): EValue {
+            val t = outputs[index].toTensor()
+            return EValue.from(Tensor.fromBlob(t.dataAsFloatArray, t.shape()))
+          }
+          embedding = keep(0)
+          // MobileSAM's encoder emits one tensor; SAM 2.1 and EdgeTAM emit three. Reading the
+          // count is enough to tell the two decoder contracts apart, so the same app runs either
+          // family by swapping the two .pte files.
+          if (outputs.size >= 3) {
+            featS0 = keep(1)
+            featS1 = keep(2)
+            family = "SAM 2 family"
+          }
           encoder.destroy()
           ms
         }
     decoder = Module.load(decoderFile.absolutePath)
-    setStatus("tap the photo · encoded in %.0f ms · ${Build.MODEL}".format(encodeMs))
+    setStatus("tap the photo · $family · encoded in %.0f ms · ${Build.MODEL}".format(encodeMs))
   }
 
   /** One foreground point. SAM also takes background points and boxes; this keeps to a tap. */
@@ -138,13 +153,26 @@ class MainActivity : AppCompatActivity() {
       android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
       runCatching {
             val (mx, my) = mapper.toModelPoint(sourceX, sourceY)
-            val points =
-                Tensor.fromBlob(floatArrayOf(mx, my), longArrayOf(1, 1, 2))
-            // 1 = foreground, 0 = background, -1 = padding.
-            val labels = Tensor.fromBlob(floatArrayOf(1f), longArrayOf(1, 1))
+            val s0 = featS0
+            val s1 = featS1
+            // The two families differ in prompt rank as well as in decoder arity: MobileSAM takes
+            // [1,N,2], SAM 2 and EdgeTAM take [1,1,N,2].
+            val pointShape =
+                if (s0 != null) longArrayOf(1, 1, 1, 2) else longArrayOf(1, 1, 2)
+            val labelShape = if (s0 != null) longArrayOf(1, 1, 1) else longArrayOf(1, 1)
+            val points = EValue.from(Tensor.fromBlob(floatArrayOf(mx, my), pointShape))
+            // 1 = foreground, 0 = background, -1 = padding. The label dtype differs between the
+            // families: MobileSAM's decoder takes float labels, SAM 2 and EdgeTAM take int64.
+            // Passing the wrong one aborts the process with `Abort message: 'ptr'` rather than
+            // returning an error.
+            val labels =
+                if (s0 != null) EValue.from(Tensor.fromBlob(longArrayOf(1L), labelShape))
+                else EValue.from(Tensor.fromBlob(floatArrayOf(1f), labelShape))
 
             val start = System.nanoTime()
-            val outputs = model.forward(embed, EValue.from(points), EValue.from(labels))
+            val outputs =
+                if (s0 != null && s1 != null) model.forward(embed, s0, s1, points, labels)
+                else model.forward(embed, points, labels)
             val ms = (System.nanoTime() - start) / 1e6
 
             val logits = outputs[0].toTensor().dataAsFloatArray
