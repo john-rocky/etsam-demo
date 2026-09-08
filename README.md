@@ -1,3 +1,6 @@
+> **Moved.** This repository is archived. The code now lives in
+> [john-rocky/executorch-samples/etsam-demo](https://github.com/john-rocky/executorch-samples/tree/main/etsam-demo) (2026-09-08).
+
 # etsam-demo
 
 Tap a point on the photo, get a mask. MobileSAM, SAM 2.1 or EdgeTAM running on the phone through
